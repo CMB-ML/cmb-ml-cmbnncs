@@ -8,7 +8,7 @@ model:
     cleaning_model: cmbNNCS_UNet8
     do_smooth: true
     sm_epoch: "best"
-    sm_score_ell_max: null
+    sm_score_ell_max: 430
 
   analysis:
     lcut: 430

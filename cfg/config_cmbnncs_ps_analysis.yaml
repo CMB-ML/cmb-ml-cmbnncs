@@ -1,0 +1,14 @@
+defaults:
+  - config_cmbnncs_unet8
+  - override pipeline: assembly_cmbnncs_ps_analysis
+  - _self_
+
+model:
+  cleaning:
+    cleaning_model: cmbNNCS_UNet8
+    do_smooth: true
+    sm_epoch: "best"
+    sm_score_ell_max: null
+
+  analysis:
+    lcut: 430

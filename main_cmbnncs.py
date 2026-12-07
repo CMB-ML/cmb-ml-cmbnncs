@@ -55,19 +55,19 @@ logger = logging.getLogger(__name__)
 def cmbnncs(cfg):
     logger.debug(f"Running {__name__} in {__file__}")
     pipes = [
-        PreprocessMakeScaleExecutor,
-        PreprocessExecutor,
-        MaskCreatorExecutor,
-        TrainingExecutor,
-        LossPlotExecutor,
+        # PreprocessMakeScaleExecutor,
+        # PreprocessExecutor,
+        # MaskCreatorExecutor,
+        # TrainingExecutor,
+        # LossPlotExecutor,
         PredictionExecutor,
         PostprocessExecutor,
-        CommonRealPostExecutor,
-        CommonPredPostExecutor,
-        ShowSimsPostExecutor,
-        PixelAnalysisExecutor,
-        PixelSummaryExecutor,
-        PixelSummaryFigsExecutor,
+        # CommonRealPostExecutor,
+        # CommonPredPostExecutor,
+        # ShowSimsPostExecutor,
+        # PixelAnalysisExecutor,
+        # PixelSummaryExecutor,
+        # PixelSummaryFigsExecutor,
         MakePredPowerSpectrumExecutor
     ]
     run(cfg, pipes)

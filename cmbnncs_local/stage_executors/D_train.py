@@ -61,13 +61,18 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         self.n_epochs = cfg.model.train.n_epochs
         self.batch_size = cfg.model.train.batch_size
         self.checkpoint = cfg.model.train.checkpoint_every
+        self.checkpoints_per_epoch = cfg.model.train.get("checkpoints_per_epoch", 1)
+        if not isinstance(self.checkpoints_per_epoch, int) or self.checkpoints_per_epoch < 1:
+            raise ValueError("checkpoints_per_epoch must be a positive integer.")
         self.extra_check = cfg.model.train.extra_check
         self.earliest_best = cfg.model.train.earliest_best
         # self.scale_class = None
         # self.set_scale_class(cfg)
 
         self.restart_epoch = cfg.model.train.restart_epoch
-
+        self.stop_after_epoch = cfg.model.train.get(
+            "stop_after_epoch", self.n_epochs
+        )
     # def set_scale_class(self, cfg):
     #     scale_method = cfg.model.preprocess.scaling
     #     self.scale_class = get_scale_class(method=scale_method, 
@@ -84,7 +89,8 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         logger.info(f"Final minimum learning rate is {self.lr_final}")
         logger.info(f"Number of epochs is {self.n_epochs}")
         logger.info(f"Batch size is {self.batch_size}")
-        logger.info(f"Checkpoint every {self.checkpoint} iterations")
+        logger.info(f"Checkpoint every {self.checkpoint} epochs")
+        logger.info(f"Checkpoints per epoch: {self.checkpoints_per_epoch}")
         logger.info(f"Extra check is set to {self.extra_check}")
 
         train_split = self.splits.get("train")
@@ -113,11 +119,28 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         loss_function = torch.nn.L1Loss(reduction='mean')
         optimizer = torch.optim.Adam(model.parameters(), lr=lr_init)
 
+        # Save intra-epoch snapshots at the first completed batch at or after
+        # each requested fraction of an epoch. The final snapshot is handled
+        # by the existing end-of-epoch checkpoint logic.
+        n_batches = len(train_dataloader)
+        if self.checkpoints_per_epoch > n_batches:
+            raise ValueError("checkpoints_per_epoch cannot exceed the number of training batches.")
+        snapshot_batches = {
+            (part * n_batches + self.checkpoints_per_epoch - 1) // self.checkpoints_per_epoch:
+            part / self.checkpoints_per_epoch
+            for part in range(1, self.checkpoints_per_epoch)
+        }
+
         # Match CMBNNCS's updates per batch, (not the more standard per epoch)
         total_iterations = self.n_epochs * len(train_dataloader)
         scheduler = LambdaLR(optimizer, lr_lambda=lambda iteration: (lr_final / lr_init) ** (iteration / total_iterations))
 
         if self.restart_epoch is not None:
+            if isinstance(self.restart_epoch, float) or (
+                isinstance(self.restart_epoch, str) and "." in self.restart_epoch
+            ):
+                raise ValueError("Intra-epoch snapshots are for inference only; "
+                                 "restart from an integer epoch or init.")
             logger.info(f"Restarting training at epoch {self.restart_epoch}")
             with self.name_tracker.set_context("epoch", self.restart_epoch):
                 checkpoint_info = self.in_model.read(model=model,
@@ -146,7 +169,7 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         all_train_loss = []
         all_valid_loss = []
 
-        for epoch in range(start_epoch, self.n_epochs):
+        for epoch in range(start_epoch, min(self.n_epochs, self.stop_after_epoch)):
             train_loss = 0.0
             batch_n = 0
 
@@ -154,7 +177,7 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
             model.train()
             with tqdm(train_dataloader, desc="Training", postfix={'Loss': 0}) as pbar:
                 for train_features, train_label in pbar:
-                    batch_n += 1  # Unused
+                    batch_n += 1
                     batch_loss = 0
 
                     train_features = train_features.to(device=self.device, dtype=self.dtype)
@@ -176,6 +199,15 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
 
                     batch_loss = batch_loss / self.repeat_n
                     train_loss += batch_loss
+
+                    # Intra-epoch checkpoints are for inference, not resumption.
+                    # Use string identifiers, like "init" and "best".
+                    if batch_n in snapshot_batches:
+                        snapshot_epoch = str(epoch + snapshot_batches[batch_n])
+                        logger.info(f"Saving model at epoch {snapshot_epoch} "
+                                    f"(batch {batch_n}/{n_batches})")
+                        with self.name_tracker.set_context("epoch", snapshot_epoch):
+                            self.out_model.write(model=model, epoch=snapshot_epoch)
 
             train_loss /= len(train_dataloader)
             all_train_loss.append(train_loss)
@@ -205,13 +237,13 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
             if is_best_condition_a and is_best_condition_b:
                 with self.name_tracker.set_context("epoch", "best"):
                     self.out_model.write(model=model,
-                                        epoch="best"
-                                        )
+                                         epoch="best"
+                                         )
 
             # Checkpoint every so many epochs
             condition_a = (epoch + 1) in self.extra_check
             condition_b = (epoch + 1) % self.checkpoint == 0
-            if (condition_a or condition_b):
+            if (condition_a or condition_b or self.checkpoints_per_epoch > 1):
                 with self.name_tracker.set_context("epoch", epoch + 1):
                     self.out_model.write(model=model,
                                          optimizer=optimizer,

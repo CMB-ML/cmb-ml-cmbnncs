@@ -40,6 +40,8 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         out_loss_record: AppendingCsvHandler
 
         self.in_model: Asset = self.assets_in["model"]
+        self.in_initial_model: Asset = self.assets_in["initial_model"]
+        self.model_num = cfg.model_num
         self.in_cmb_asset: Asset = self.assets_in["cmb_map"]
         self.in_obs_assets: Asset = self.assets_in["obs_maps"]
         # self.in_norm: Asset = self.assets_in["dataset_stats"]  # TODO: Does removing this line break anything?
@@ -106,7 +108,7 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
             num_workers=self.num_workers
             )
 
-        model = self.make_model().to(self.device)
+        model = self.make_model().to(device=self.device, dtype=self.dtype)
 
         lr_init = self.lr_init
         lr_final = self.lr_final
@@ -134,7 +136,9 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
             self.out_loss_record.start()  # New lines will be added, naively 
                                           #  Naively = appended; if resuming, manual cleaning may be needed.
         else:
-            logger.info(f"Starting new model.")
+            logger.info(f"Loading canonical initialization for model_num={self.model_num}.")
+            with self.name_tracker.set_context("model_num", self.model_num):
+                self.in_initial_model.read(model=model, strict=True)
             with self.name_tracker.set_context("epoch", "init"):
                 self.out_model.write(model=model, epoch="init")
             start_epoch = 0

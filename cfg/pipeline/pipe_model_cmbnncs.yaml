@@ -28,6 +28,13 @@ preprocess:
   dir_name: CMBNNCS_C_Preprocess
   make_stage_log: True
 
+model_init:
+  assets_out:
+    model:
+      handler: PyTorchModel
+      path_template: "{root}/{dataset}/${prep_working_dir}{stage}/base_${model.network.unet_to_make}_{model_num}.pth"
+  dir_name: F_Model_Init
+
 train:
   assets_out:
     model: 
@@ -39,6 +46,7 @@ train:
   assets_in:
     dataset_stats: {stage: make_normalization}
     model: {stage: train}
+    initial_model: {stage: model_init, orig_name: model}
     cmb_map: {stage: preprocess}
     obs_maps: {stage: preprocess}
   splits:

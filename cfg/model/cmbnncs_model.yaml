@@ -3,6 +3,8 @@ defaults:
   - analysis/beam_type: cmbnncs_beam
   - _self_
 
+model_seed: "model_seed_{model_num}"
+
 preprocess:
 # Wang, et al., scale input by a scalar factor
 #   c.f. min_max_scaling or normalization

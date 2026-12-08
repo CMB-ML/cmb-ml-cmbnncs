@@ -13,6 +13,8 @@ defaults:
 # When creating multiple datasets, using interpolation like this may be easier:
 dataset_name       : ${map_fields}_${scenario.nside}_${splits.name}_UnifWMAP_Wide
 working_dir        : "cmbNNCS_UNet8/"
+prep_working_dir   : "cmbnncs_prep/"
+model_num          : 1
 fig_model_name     : cmbNNCS
 hydra:
   run:

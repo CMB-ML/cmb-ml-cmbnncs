@@ -32,6 +32,7 @@ from cmbml.sims.ex import MaskCreatorExecutor
 from cmbnncs_local.ex import (
                            PreprocessMakeScaleExecutor,
                            PreprocessExecutor,
+                           ModelInitExecutor,
                            TrainingExecutor,
                            PredictionExecutor,
                            PostprocessExecutor,
@@ -58,6 +59,7 @@ def cmbnncs(cfg):
         PreprocessMakeScaleExecutor,
         PreprocessExecutor,
         MaskCreatorExecutor,
+        ModelInitExecutor,
         TrainingExecutor,
         LossPlotExecutor,
         PredictionExecutor,

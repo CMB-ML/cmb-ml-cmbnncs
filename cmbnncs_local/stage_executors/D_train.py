@@ -92,6 +92,7 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         train_split = self.splits.get("train")
         valid_split = self.splits.get("valid")
 
+        self.feature_transform, self.target_transform = self.build_transforms()
         train_dataset = self.set_up_dataset(train_split)
         train_dataloader = DataLoader(
             train_dataset, 
@@ -253,7 +254,9 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
             label_path_template=cmb_path_template, 
             label_handler=NumpyMap(),
             feature_path_template=obs_path_template,
-            feature_handler=NumpyMap()
+            feature_handler=NumpyMap(),
+            feature_transform=self.feature_transform,
+            target_transform=self.target_transform,
             )
         return dataset
 

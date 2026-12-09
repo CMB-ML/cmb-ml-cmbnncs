@@ -1,29 +1,25 @@
-from typing import Dict, List, NamedTuple, Callable
+from typing import NamedTuple
 from pathlib import Path
-from abc import ABC, abstractmethod
 import logging
 
 import numpy as np
 
-from multiprocessing import Pool, Manager
+from multiprocessing import Pool
 
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from cmbnncs.spherical import piecePlanes2spheres
+from cmbml.utils.patch_healpix import planar_to_ring
 
 from cmbml.core import (
     BaseStageExecutor,
     GenericHandler,
-    Split,
     Asset
     )
 from cmbml.core.asset_handlers import (
     NumpyMap,
-    Config,
     HealpyMap
     )
-from cmbml.utils.planck_instrument import make_instrument, Instrument, Detector
 
 
 logger = logging.getLogger(__name__)
@@ -38,7 +34,6 @@ class TaskTarget(NamedTuple):
     asset_in: FrozenAsset
     asset_out: FrozenAsset
     all_map_fields: str
-    norm_factors: float
     map_units: str
 
 
@@ -48,14 +43,10 @@ class PostprocessExecutor(BaseStageExecutor):
         # The following string must match the pipeline yaml
         super().__init__(cfg, stage_str="postprocess")
 
-        self.instrument: Instrument = make_instrument(cfg=cfg)
-
         self.out_cmb_asset: Asset = self.assets_out["cmb_map"]
         out_cmb_map_handler: HealpyMap
 
-        self.in_dataset_stats: Asset = self.assets_in["dataset_stats"]
         self.in_cmb_asset: Asset = self.assets_in["cmb_map"]
-        in_dataset_stats_handler: Config
         in_cmb_map_handler: NumpyMap
 
         self.map_units = self.cfg.scenario.units
@@ -70,13 +61,14 @@ class PostprocessExecutor(BaseStageExecutor):
         tasks = self.build_tasks()
 
         # Run the first task outside multiprocessing for easier debugging.
+        if not tasks:
+            return
         first_task = tasks.pop(0)
         self.try_a_task(parallel_postprocess, first_task)
 
         self.run_all_tasks(parallel_postprocess, tasks)
 
     def build_tasks(self):
-        scale_factors = self.in_dataset_stats.read()
         tasks = []
         for epoch in self.model_epochs:
             for split in self.splits:
@@ -89,7 +81,6 @@ class PostprocessExecutor(BaseStageExecutor):
                             asset_in=cmb_asset_in,
                             asset_out=cmb_asset_out,
                             all_map_fields=self.cfg.scenario.map_fields,
-                            norm_factors=scale_factors['cmb'],
                             map_units=self.map_units,
                         )
                     tasks.append(x)
@@ -108,7 +99,13 @@ class PostprocessExecutor(BaseStageExecutor):
         logger.info(f"First simulation postprocessed by {self.__class__.__name__} without errors.")
 
     def run_all_tasks(self, process, tasks):
+        if not tasks:
+            return
         logger.info(f"Running postprocess on {len(tasks)} tasks across {self.num_processes} workers.")
+        if self.num_processes == 1:
+            for task in tqdm(tasks):
+                process(task)
+            return
         with Pool(processes=self.num_processes) as pool:
             # Create an iterator from imap_unordered and wrap it with tqdm for progress tracking
             task_iterator = tqdm(pool.imap_unordered(process, tasks), total=len(tasks))
@@ -125,32 +122,18 @@ def parallel_postprocess(task_target: TaskTarget):
     prepped_map = postprocess_map(
         all_map_fields=tt.all_map_fields,
         map_data=in_map,
-        scale_factors=tt.norm_factors,
     )
 
     out_asset = tt.asset_out
     out_asset.handler.write(path=out_asset.path, 
-                            data=prepped_map, 
+                            data=prepped_map,
+                            nest=False,
                             column_names=[f"STOKES_{f}" for f in tt.all_map_fields],
                             column_units=[tt.map_units] * len(tt.all_map_fields))
 
 
-def postprocess_map(all_map_fields: str, 
-                    map_data: np.ndarray, 
-                    scale_factors: Dict[str, Dict[str, float]],
-                    ) -> List[np.ndarray]:
-    processed_maps = []
-    for field_char in all_map_fields:
-        field_idx = all_map_fields.find(field_char)
-        field_scale = scale_factors[field_char]
-        field_data = map_data[field_idx]
-        scaled_map = unnormalize(field_data, field_scale)
-        mangled_map = piecePlanes2spheres(scaled_map)
-        processed_maps.append(mangled_map)
-    return processed_maps
-
-
-def unnormalize(in_map, scale_factors):
-    scale = scale_factors['scale']
-    out_map = in_map * scale
-    return out_map
+def postprocess_map(all_map_fields: str, map_data: np.ndarray) -> np.ndarray:
+    """Restore RING ordering; prediction has already inverted normalization."""
+    if map_data.ndim != 3 or map_data.shape[0] != len(all_map_fields):
+        raise ValueError(f"Unexpected prediction shape {map_data.shape} for {all_map_fields}.")
+    return planar_to_ring(map_data)

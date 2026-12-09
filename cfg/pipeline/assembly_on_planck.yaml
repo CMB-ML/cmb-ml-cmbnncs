@@ -1,8 +1,15 @@
 defaults:
   - assembly_planck_as_sim
+  - pipe_prep_sims
   - pipe_model_analysis
   # Mostly, use pipeline for simulations:
   - pipe_model_cmbnncs
   # Adjustments needed:
   - adapt_on_planck
   - _self_
+
+data_preprocess:
+  ordering: PLANAR
+
+check_preprocessing:
+  scaling: ${model.preprocess.scaling}

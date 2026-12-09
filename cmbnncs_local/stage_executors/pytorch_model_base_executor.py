@@ -15,6 +15,9 @@ from cmbml.core import (
 # from ..dataset import CMBMapDataset
 # from ..dummymodel import DummyNeuralNetwork
 from cmbnncs_local.unet_wrapper import make_unet
+from cmbnncs_local.dataset import PlanarTransform
+from cmbml.sim_stats.utils.transforms import make_map_transforms
+from cmbml.utils.patch_healpix import ring_to_planar
 
 from cmbml.torch.pytorch_model_handler import PyTorchModel  # Must be imported to get it registered
 from cmbml.utils.planck_instrument import make_instrument, Instrument
@@ -91,6 +94,11 @@ class BaseCMBNNCSModelExecutor(BasePyTorchModelExecutor):
     def __init__(self, cfg: DictConfig, stage_str) -> None:
         super().__init__(cfg, stage_str)
 
+        if self.map_fields != "I":
+            raise ValueError("cmbNNCS common preprocessing supports temperature (I) only.")
+        if cfg.pipeline.data_preprocess.ordering != "PLANAR":
+            raise ValueError("cmbNNCS requires PLANAR preprocessed maps.")
+        self.scaling = cfg.model.preprocess.scaling
         self.max_filters = cfg.model.network.max_filters
         
         nside = cfg.scenario.nside
@@ -115,6 +123,33 @@ class BaseCMBNNCSModelExecutor(BasePyTorchModelExecutor):
                                finalActive=finalActive,
                                finalBN=finalBN, 
                                sides=sides)
+
+    def build_transforms(self):
+        freqs = list(self.instrument.dets.keys())
+        if self.scaling in (None, "none"):
+            return None, None
+        if self.scaling in ("meanstdv_global", "minmax_global"):
+            feature, target = make_map_transforms(
+                scaling=self.scaling, freqs=freqs,
+                scalar_stats=self.assets_in["scalar_stats"].read(),
+            )
+        elif self.scaling in ("meanstdv_local", "minmax_local"):
+            def rearrange(stats):
+                return ring_to_planar(stats).reshape(stats.shape[0], -1)
+
+            local_feature_stats = {}
+            for freq in freqs:
+                with self.name_tracker.set_context("freq", freq):
+                    local_feature_stats[str(freq)] = rearrange(
+                        self.assets_in["obs_stat"].read())
+            feature, target = make_map_transforms(
+                scaling=self.scaling, freqs=freqs,
+                local_feature_stats=local_feature_stats,
+                local_target_stats=rearrange(self.assets_in["cmb_stat"].read()),
+            )
+        else:
+            raise ValueError(f"Unknown scaling mode {self.scaling!r}.")
+        return PlanarTransform(feature), PlanarTransform(target)
 
     def try_model(self, model):
         dummy_input = torch.rand(1, self.n_dets, 4*self.nside, 3*self.nside, device=self.device)

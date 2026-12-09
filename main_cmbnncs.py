@@ -2,7 +2,7 @@
 This script runs a pipeline for prediction and analysis of the cleaned CMB signal using CMBNNCS.
 
 The pipeline consists of the following steps:
-1. Preprocessing the data
+1. Checking common preprocessed maps and statistics
 2. Training the model
 3. Predicting the cleaned CMB signal
 4. Postprocessing the predictions
@@ -29,9 +29,8 @@ from cmbml.core import (
                       LogMaker
                       )
 from cmbml.sims.ex import MaskCreatorExecutor
+from cmbml.sim_stats.ex import CheckPreprocessingExecutor
 from cmbnncs_local.ex import (
-                           PreprocessMakeScaleExecutor,
-                           PreprocessExecutor,
                            ModelInitExecutor,
                            TrainingExecutor,
                            PredictionExecutor,
@@ -56,8 +55,7 @@ logger = logging.getLogger(__name__)
 def cmbnncs(cfg):
     logger.debug(f"Running {__name__} in {__file__}")
     pipes = [
-        PreprocessMakeScaleExecutor,
-        PreprocessExecutor,
+        CheckPreprocessingExecutor,
         MaskCreatorExecutor,
         ModelInitExecutor,
         TrainingExecutor,

@@ -1,5 +1,12 @@
 defaults:
-  - _self_
   - assembly_sim
+  - pipe_prep_sims
   - pipe_model_cmbnncs
   - pipe_model_analysis
+  - _self_
+
+data_preprocess:
+  ordering: PLANAR
+
+check_preprocessing:
+  scaling: ${model.preprocess.scaling}

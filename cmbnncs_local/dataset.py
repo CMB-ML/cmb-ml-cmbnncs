@@ -1,108 +1,67 @@
-import os
-
-from torch.utils.data import Dataset
+import numpy as np
 import torch
+from torch.utils.data import Dataset
 
 
-class TrainCMBMapDataset(Dataset):
-    def __init__(self, 
-                 n_sims,
-                 freqs,
-                 map_fields: str,
-                 label_path_template,
-                 label_handler,
-                 feature_path_template,
-                 feature_handler,
-                 ):
-        # TODO: Adopt similar method as in parallel operations to allow 
-        #       this to use num_workers and transforms
-        self.n_sims = n_sims
-        self.freqs = freqs
-        self.label_path_template = label_path_template
-        self.label_handler = label_handler
-        self.feature_path_template = feature_path_template
-        self.feature_handler = feature_handler
-        self.n_map_fields:int = len(map_fields)
+class PlanarTransform:
+    """Adapt a CMB-ML [C, Npix] transform to [C, H, W]."""
 
-    def __len__(self):
-        return self.n_sims
+    def __init__(self, transform):
+        self.transform = transform
 
-    def __getitem__(self, sim_idx):
-        features = _get_features_idx(freqs=self.freqs,
-                                path_template=self.feature_path_template,
-                                handler=self.feature_handler,
-                                n_map_fields=self.n_map_fields,
-                                sim_idx=sim_idx)
+    def __call__(self, x):
+        return self.transform(x.flatten(1)).reshape_as(x)
 
-        label = _get_label_idx(path_template=self.label_path_template,
-                               handler=self.label_handler,
-                               n_map_fields=self.n_map_fields,
-                               sim_idx=sim_idx)
+    def inverse(self, x):
+        return self.transform.inverse(x.flatten(1)).reshape_as(x)
 
-        # label_path = self.label_path_template.format(sim_idx=sim_idx)
-        # label = self.label_handler.read(label_path)
-        # label_tensor = torch.as_tensor(label)
 
-        # feature_path_template = self.feature_path_template.format(sim_idx=sim_idx, freq="{freq}")
-        # features = self.feature_handler.read(feature_path_template)
-        features_tensor = tuple([torch.as_tensor(f) for f in features])
-        features_tensor = torch.cat(features_tensor, dim=0)
-        return features_tensor, label
+def _read_map(handler, path):
+    data = np.asarray(handler.read(path))
+    if data.ndim != 2 or data.shape[0] % 4 or data.shape[1] != 3 * (data.shape[0] // 4):
+        raise ValueError(f"Expected a [4*nside, 3*nside] map at {path}, got {data.shape}.")
+    return torch.from_numpy(data)
 
 
 class TestCMBMapDataset(Dataset):
-    def __init__(self, 
-                 n_sims,
-                 freqs,
-                 map_fields,
-                #  label_path_template,
-                #  label_handler,
-                 feature_path_template,
-                 feature_handler,
-                 ):
+    def __init__(self, n_sims, freqs, map_fields, feature_path_template,
+                 feature_handler, feature_transform=None):
+        if map_fields != "I":
+            raise ValueError("Common map preprocessing supports temperature (I) only.")
         self.n_sims = n_sims
-        self.freqs = freqs
-        # self.label_path_template = label_path_template
-        # self.label_handler = label_handler
+        self.freqs = tuple(freqs)
         self.feature_path_template = feature_path_template
         self.feature_handler = feature_handler
-        self.n_map_fields:int = len(map_fields)
+        self.feature_transform = feature_transform
 
     def __len__(self):
         return self.n_sims
-    
+
     def __getitem__(self, sim_idx):
-        # label_path = self.label_path_template.format(sim_idx=sim_idx)
-        # label = self.label_handler.read(label_path)
-        # label_tensor = torch.as_tensor(label)
-
-        features = _get_features_idx(freqs=self.freqs,
-                                     path_template=self.feature_path_template,
-                                     handler=self.feature_handler,
-                                     n_map_fields=self.n_map_fields,
-                                     sim_idx=sim_idx)
-
-
-        # feature_path_template = self.feature_path_template.format(sim_idx=sim_idx, det="{det}")
-        # features = self.feature_handler.read(feature_path_template)
-        features_tensor = tuple([torch.as_tensor(f) for f in features])
-        features_tensor = torch.cat(features_tensor, dim=0)
-        return features_tensor, sim_idx
-    
-
-def _get_features_idx(freqs, path_template, handler, n_map_fields, sim_idx):
-    features = []
-    for freq in freqs:
-        feature_path = path_template.format(sim_idx=sim_idx, freq=freq)
-        feature_data = handler.read(feature_path)
-        # Assume that we run either I or IQU
-        features.append(feature_data[:n_map_fields, :])
-    return features
+        features = torch.stack([
+            _read_map(self.feature_handler, self.feature_path_template.format(
+                sim_idx=sim_idx, freq=freq))
+            for freq in self.freqs
+        ])
+        if self.feature_transform is not None:
+            features = self.feature_transform(features)
+        return features, sim_idx
 
 
-def _get_label_idx(path_template, handler, n_map_fields, sim_idx):
-    label_path = path_template.format(sim_idx=sim_idx)
-    label = handler.read(label_path)
-    if label.shape[0] == 3 and n_map_fields == 1:
-        label = label[0, :]
-    return label
+class TrainCMBMapDataset(TestCMBMapDataset):
+    def __init__(self, n_sims, freqs, map_fields, label_path_template,
+                 label_handler, feature_path_template, feature_handler,
+                 feature_transform=None, target_transform=None):
+        super().__init__(n_sims, freqs, map_fields, feature_path_template,
+                         feature_handler, feature_transform)
+        self.label_path_template = label_path_template
+        self.label_handler = label_handler
+        self.target_transform = target_transform
+
+    def __getitem__(self, sim_idx):
+        features, _ = super().__getitem__(sim_idx)
+        target = _read_map(self.label_handler, self.label_path_template.format(
+            sim_idx=sim_idx)).unsqueeze(0)
+        if self.target_transform is not None:
+            target = self.target_transform(target)
+        return features, target

@@ -38,12 +38,14 @@ class PredictionExecutor(BaseCMBNNCSModelExecutor):
     def execute(self) -> None:
         logger.debug(f"Running {self.__class__.__name__} execute().")
 
+        self.feature_transform, self.target_transform = self.build_transforms()
+
         for model_epoch in self.model_epochs:
             logger.debug(f"Making predictions based on epoch {model_epoch}")
             model = self.make_model()
             with self.name_tracker.set_context("epoch", model_epoch):
                 self.in_model.read(model=model, epoch=model_epoch)
-            model.eval().to(self.device)
+            model.eval().to(device=self.device, dtype=self.dtype)
             for split in self.splits:
                 context = dict(split=split.name, epoch=model_epoch)
                 with self.name_tracker.set_contexts(contexts_dict=context):
@@ -63,6 +65,8 @@ class PredictionExecutor(BaseCMBNNCSModelExecutor):
                 predictions = model(features_prepped)
                 for pred, idx in zip(predictions, idcs):
                     with self.name_tracker.set_context("sim_num", idx.item()):
+                        if self.target_transform is not None:
+                            pred = self.target_transform.inverse(pred)
                         pred_npy = pred.detach().cpu().numpy()
                         self.out_cmb_asset.write(data=pred_npy)
 
@@ -75,6 +79,7 @@ class PredictionExecutor(BaseCMBNNCSModelExecutor):
             freqs = self.instrument.dets.keys(),
             map_fields=self.map_fields,
             feature_path_template=obs_path_template,
-            feature_handler=NumpyMap()
+            feature_handler=NumpyMap(),
+            feature_transform=self.feature_transform,
             )
         return dataset

@@ -34,7 +34,21 @@ python main_cmbnncs.py dataset_name=YOUR_DATASET working_dir=cmbNNCS_UNet8_Stand
 
 The training pipeline checks the required preprocessed maps and statistics
 before executing model initialization and training. The optimization
-procedure is configured under `model.train`.
+procedure is configured under `model.train`. Defaults are Adam (learning rate
+`3e-4`), MAE, one update per batch, batch size 1 and 100 epochs, with no
+learning-rate decay. Training and validation losses are evaluated after each
+epoch; the fixed training evaluation subset has at most as many simulations
+as validation. Optimization loss is recorded separately. Numbered checkpoints
+are saved every 25 epochs and at the last epoch; best and final weights are
+also retained. To run batch size 12, use `model.train.batch_size=12` and a
+separate working directory. The same `model_num` and preparation directory
+reuse the canonical initialization.
+
+When resuming from a numbered checkpoint, later loss rows are backed up to
+`loss_record.csv.bak.N` before truncation. Missing history or gaps are warned
+about, not filled in. Duplicate or out-of-order epochs are rejected. The
+checkpoint best loss remains authoritative; an inconsistent best-model file
+is reported for manual reconciliation.
 
 ## Licensing
 

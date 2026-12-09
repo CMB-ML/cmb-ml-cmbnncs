@@ -8,20 +8,18 @@ model_seed: "model_seed_{model_num}"
 preprocess:
   scaling: meanstdv_global
 train:
-  device           : null              # Goes to None in python; change to select CPU/GPU
-  learning_rate    : 1e-1
-  learning_rate_min: 1e-6
-  repeat_n         : 3
-  n_epochs         : ${num_epochs}     # CMBNNCS method sees 120,000 maps (10,000 x (size 12) batches). 120 epochs * 1000 simulations = 120,000
-  batch_size       : 12                # Matching CMBNNCS paper
-  checkpoint_every : 50                # checkpoint every this number of epochs
-  extra_check      : [1, 2, 3, 6, 10, 15]
-  restart_epoch    : null              # Set to null to create a new model, or give a checkpoint number
-  num_loader_workers: 0                # Load in main process (fails otherwise)
-  earliest_best     : 0  # Earliest epoch to save the best model
-                         #   when debugging with small datasets and low total epochs, 
-                         #   set to 0 to allow finding a best model at the very start
-  # restart_epoch    : 40
+  device            : null
+  learning_rate     : 3e-4
+  scheduler         : null          # null (constant) or exponential (per epoch)
+  learning_rate_min : 1e-6          # used only for exponential scheduling
+  n_epochs          : ${num_epochs}
+  batch_size        : 1
+  checkpoint_every  : 25
+  extra_check       : []
+  restart_epoch     : null          # numbered checkpoint; loss history may be incomplete
+  num_loader_workers: 0
+  seed_template     : "training_seed_{model_num}"
+  eval_seed_template: "training_eval_seed_{model_num}"
 predict:
   device           : null  # Goes to None in python
   batch_size       : 12

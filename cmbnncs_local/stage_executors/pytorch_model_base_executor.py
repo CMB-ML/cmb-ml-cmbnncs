@@ -9,6 +9,7 @@ from omegaconf import DictConfig
 
 from cmbml.core import (
     BaseStageExecutor, 
+    Asset,
     Split,
     )
 
@@ -16,6 +17,7 @@ from cmbml.core import (
 # from ..dummymodel import DummyNeuralNetwork
 from cmbnncs_local.unet_wrapper import make_unet
 from cmbnncs_local.dataset import PlanarTransform
+from cmbml.core.asset_handlers import Config, NumpyMap  # Import for typing hints
 from cmbml.sim_stats.utils.transforms import make_map_transforms
 from cmbml.utils.patch_healpix import ring_to_planar
 
@@ -99,6 +101,17 @@ class BaseCMBNNCSModelExecutor(BasePyTorchModelExecutor):
         if cfg.pipeline.data_preprocess.ordering != "PLANAR":
             raise ValueError("cmbNNCS requires PLANAR preprocessed maps.")
         self.scaling = cfg.model.preprocess.scaling
+
+        # Statistics inputs are shared by training and prediction. Model
+        # initialization does not have or require these assets.
+        if stage_str in ("train", "predict"):
+            self.in_scalar_stats: Asset = self.assets_in["scalar_stats"]
+            self.in_cmb_stat: Asset = self.assets_in["cmb_stat"]
+            self.in_obs_stat: Asset = self.assets_in["obs_stat"]
+            in_scalar_stats_handler: Config
+            in_cmb_stat_handler: NumpyMap
+            in_obs_stat_handler: NumpyMap
+
         self.max_filters = cfg.model.network.max_filters
         
         nside = cfg.scenario.nside
@@ -131,7 +144,7 @@ class BaseCMBNNCSModelExecutor(BasePyTorchModelExecutor):
         if self.scaling in ("meanstdv_global", "minmax_global"):
             feature, target = make_map_transforms(
                 scaling=self.scaling, freqs=freqs,
-                scalar_stats=self.assets_in["scalar_stats"].read(),
+                scalar_stats=self.in_scalar_stats.read(),
             )
         elif self.scaling in ("meanstdv_local", "minmax_local"):
             def rearrange(stats):
@@ -141,11 +154,11 @@ class BaseCMBNNCSModelExecutor(BasePyTorchModelExecutor):
             for freq in freqs:
                 with self.name_tracker.set_context("freq", freq):
                     local_feature_stats[str(freq)] = rearrange(
-                        self.assets_in["obs_stat"].read())
+                        self.in_obs_stat.read())
             feature, target = make_map_transforms(
                 scaling=self.scaling, freqs=freqs,
                 local_feature_stats=local_feature_stats,
-                local_target_stats=rearrange(self.assets_in["cmb_stat"].read()),
+                local_target_stats=rearrange(self.in_cmb_stat.read()),
             )
         else:
             raise ValueError(f"Unknown scaling mode {self.scaling!r}.")

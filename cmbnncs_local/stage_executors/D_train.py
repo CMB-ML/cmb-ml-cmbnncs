@@ -14,7 +14,8 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from cmbml.core import Split, Asset
-from cmbml.core.asset_handlers import NumpyMap
+from cmbml.core.asset_handlers import NumpyMap, AppendingCsvHandler
+from cmbml.torch.pytorch_model_handler import PyTorchModel  # Import for typing hint
 from cmbml.sims.random_seed_manager import SeedFactory
 from cmbnncs_local.dataset import TrainCMBMapDataset
 from .pytorch_model_base_executor import BaseCMBNNCSModelExecutor
@@ -32,10 +33,18 @@ class TrainingExecutor(BaseCMBNNCSModelExecutor):
         super().__init__(cfg, stage_str="train")
         self.out_model: Asset = self.assets_out["model"]
         self.out_loss_record: Asset = self.assets_out["loss_record"]
+        out_model_handler: PyTorchModel
+        out_loss_record_handler: AppendingCsvHandler
+
         self.in_model: Asset = self.assets_in["model"]
         self.in_initial_model: Asset = self.assets_in["initial_model"]
         self.in_cmb_asset: Asset = self.assets_in["cmb_map"]
         self.in_obs_assets: Asset = self.assets_in["obs_maps"]
+        in_model_handler: PyTorchModel
+        in_initial_model_handler: PyTorchModel
+        in_cmb_map_handler: NumpyMap
+        in_obs_map_handler: NumpyMap
+
         self.model_num = cfg.model_num
         self.dtype = self.dtype_mapping[cfg.model.network.model_precision]
         train = cfg.model.train

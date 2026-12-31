@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one architecture on the four non-beam-filtered-noise variants.
+# Run one architecture on the six distinct beam/noise variants.
 # A failed/incomplete stage deliberately blocks rerunning until inspected.
 set -Eeuo pipefail
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -10,7 +10,7 @@ export HYDRA_FULL_ERROR=1
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-2}"
 dataset_name=I_512_2250_planck_best_fit_wide_Basic_CRN_v4
 dataset="$CMB_ML_DATA/Datasets/$dataset_name"
-beams=(NoneBeam Common20p6 Planck CMBML)
+variants=(NoneBeam Common20p6 Planck CMBML Common20p6_BeamedNoise CMBML_BeamedNoise)
 
 mode="${1:-}"
 case "$mode" in
@@ -18,9 +18,6 @@ case "$mode" in
     production) campaign=multibeam_v4 ;;
     *) echo "Usage: bash $0 {smoke|production}" >&2; exit 2 ;;
 esac
-for beam in "${beams[@]}"; do
-    test -d "$dataset/Simulation_$beam/Train" || { echo "Missing input: $dataset/Simulation_$beam/Train" >&2; exit 1; }
-done
 test -d "$dataset/Simulation_Working/Simulation_CMB_Power_Spectra" || { echo "Missing theory directory" >&2; exit 1; }
 
 state_root="$dataset/Runs/$campaign/State/cmbNNCS"
@@ -31,7 +28,7 @@ flock -n 9 || { echo "cmbNNCS queue already running" >&2; exit 1; }
 if [[ "$mode" == production ]]; then
     smoke_complete="$dataset/Runs/multibeam_v4_smoke/State/cmbNNCS/complete"
     if [[ ! -f "$smoke_complete" ]] || [[ "$(cat "$smoke_complete")" != "$(git rev-parse HEAD)" ]]; then
-        echo "Complete all four smoke runs on this exact commit before launching production." >&2
+        echo "Complete all six smoke runs on this exact commit before launching production." >&2
         exit 1
     fi
 fi
@@ -78,23 +75,36 @@ prep_args=(+n_infer_cap=null)
 if [[ "$mode" == smoke ]]; then
     # 12 training maps exercise the actual production batch size of 12.
     args+=(splits.Train.n_sims=12 n_infer_cap=1 splits.Valid.n_sims_cap=12 num_epochs=1)
-    prep_args+=(splits.Train.n_sims=12 +n_infer_cap=1 splits.Valid.n_sims_cap=12)
+    prep_args=(splits.Train.n_sims=12 +n_infer_cap=1 splits.Valid.n_sims_cap=12)
 fi
 run_cmbnncs() {
-    conda run --no-capture-output -n cmb-ml-cmbnncs python -u main_cmbnncs_multibeam_v4.py "${args[@]}" "$@"
+    local variant="$1"; shift
+    local beam="${variant%_BeamedNoise}"
+    local run_root="Runs/$campaign/$variant/cmbNNCS/"
+    conda run --no-capture-output -n cmb-ml-cmbnncs python -u main_cmbnncs_multibeam_v4.py "${args[@]}" \
+        analysis_beam="$beam" run_root="$run_root" \
+        pipeline.make_sims.dir_name="Simulation_$variant" \
+        "hydra.run.dir=Logs/$campaign/cmbNNCS/$variant/$(date +%Y-%m-%d-%H-%M-%S-%N)" "$@"
 }
 common_prep() {
-    local beam="$1"; shift
-    local run_root="Runs/$campaign/$beam/cmbNNCS"
+    local variant="$1"; shift
+    local beam="${variant%_BeamedNoise}"
+    local sim_config=config_sim_multibeam
+    if [[ "$variant" == *_BeamedNoise ]]; then
+        sim_config=config_sim_multibeam_beamed
+    fi
+    local run_root="Runs/$campaign/$variant/cmbNNCS"
     (cd "$cmbml_repo" &&
         conda run --no-capture-output -n cmb-ml python -u main_map_common_prep.py \
-        --config-name=config_sim_multibeam dataset_name="$dataset_name" analysis_beam="$beam" \
+        --config-name="$sim_config" dataset_name="$dataset_name" analysis_beam="$beam" \
+        pipeline.make_sims.dir_name="Simulation_$variant" \
+        "hydra.run.dir=Logs/$campaign/cmbNNCS/$variant/$(date +%Y-%m-%d-%H-%M-%S-%N)" \
         pipeline.data_preprocess.ordering=PLANAR \
         pipeline.get_data_stats.dir_name="$run_root/Simulation_Statistics" \
         pipeline.data_preprocess.dir_name="$run_root/Simulation_Preprocessed_PLANAR_float32" \
         "${prep_args[@]}" "$@")
 }
-run_stage shared_init run_cmbnncs analysis_beam=NoneBeam 'stages=[init]'
+run_stage shared_init run_cmbnncs NoneBeam 'stages=[init]'
 init_path="$dataset/Runs/$campaign/Initializations/cmbNNCS/F_Model_Init/base_unet8_1.pth"
 sha256sum "$init_path"
 
@@ -122,20 +132,81 @@ for split, n in counts.items():
 PY_CHECK
 }
 
-for beam in "${beams[@]}"; do
-    run_stage "${beam}_stats" common_prep "$beam" compute_statistics=true preprocess_maps=false
-    run_stage "${beam}_preprocess" common_prep "$beam" compute_statistics=false preprocess_maps=true
-    run_stage "${beam}_check" run_cmbnncs analysis_beam="$beam" 'stages=[check]'
-    run_stage "${beam}_train" run_cmbnncs analysis_beam="$beam" 'stages=[train]'
-    if [[ "$mode" == production ]]; then
-        run_stage "${beam}_loss_plot" run_cmbnncs analysis_beam="$beam" 'stages=[loss_plot]'
+check_beamed_inputs() {
+    python3 - "$dataset" "$1" "$mode" 12 <<'PY_INPUT'
+from pathlib import Path
+import sys
+
+dataset, variant, mode, smoke_valid = Path(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
+counts = dict(Train=1000, Valid=250, TestVT=200, TestFP=200, TestFW=200,
+              TestFLeft=100, TestFRight=100, TestFLow=100, TestFHigh=100)
+if mode == "smoke":
+    counts = {split: 1 for split in counts}
+    counts.update(Train=12, Valid=smoke_valid)
+dest = dataset / f"Simulation_{variant}"
+ref = dataset / f"Simulation_{variant.removesuffix('_BeamedNoise')}"
+names = ["cmb_map_fid.fits"] + [f"obs_{f}_map.fits" for f in (100, 143, 217, 353)]
+for split, n in counts.items():
+    for i in range(n):
+        for name in names:
+            rel = Path(split) / f"sim{i:04d}" / name
+            try:
+                ready = (dest / rel).stat().st_size == (ref / rel).stat().st_size > 0
+            except FileNotFoundError:
+                ready = False
+            if not ready:
+                print(f"Missing or incomplete input: {dest / rel}", file=sys.stderr)
+                sys.exit(3)
+print(f"All expected inputs present at the expected sizes: {dest.name}")
+PY_INPUT
+}
+
+wait_for_inputs() {
+    local variant="$1"
+    if [[ "$variant" != *_BeamedNoise ]]; then
+        test -d "$dataset/Simulation_$variant/Train" || {
+            echo "Missing input: $dataset/Simulation_$variant/Train" >&2; exit 1;
+        }
+        return
     fi
-    run_stage "${beam}_predict" run_cmbnncs analysis_beam="$beam" 'stages=[predict]'
-    run_stage "${beam}_postprocess" run_cmbnncs analysis_beam="$beam" 'stages=[postprocess]'
-    run_stage "${beam}_common_post" run_cmbnncs analysis_beam="$beam" 'stages=[common_post]'
-    run_stage "${beam}_power_spectrum" run_cmbnncs analysis_beam="$beam" 'stages=[power_spectrum]'
-    run_stage "${beam}_bundle" run_cmbnncs analysis_beam="$beam" 'stages=[bundle]'
-    run_stage "${beam}_verify" check_bundles "$beam"
+    # Do not wait for either beamed variant before running the original four.
+    # If transfer is still running after those, wait up to six hours by default.
+    local deadline=$((SECONDS + ${TRANSFER_WAIT_SECONDS:-21600}))
+    local rc
+    while true; do
+        if check_beamed_inputs "$variant"; then
+            return
+        else
+            rc=$?
+        fi
+        if [[ "$rc" != 3 || "$mode" == smoke || "$SECONDS" -ge "$deadline" ]]; then
+            echo "Input readiness check failed for $variant; restart the queue after checking the transfer." >&2
+            exit 1
+        fi
+        echo "$(date -Is): Waiting for $variant transfer (retry in 60 seconds)."
+        sleep 60
+    done
+}
+
+for variant in "${variants[@]}"; do
+    if [[ -f "$state_root/${variant}_verify.done" ]]; then
+        echo "Already verified: $variant"
+        continue
+    fi
+    wait_for_inputs "$variant"
+    run_stage "${variant}_stats" common_prep "$variant" compute_statistics=true preprocess_maps=false
+    run_stage "${variant}_preprocess" common_prep "$variant" compute_statistics=false preprocess_maps=true
+    run_stage "${variant}_check" run_cmbnncs "$variant" 'stages=[check]'
+    run_stage "${variant}_train" run_cmbnncs "$variant" 'stages=[train]'
+    if [[ "$mode" == production ]]; then
+        run_stage "${variant}_loss_plot" run_cmbnncs "$variant" 'stages=[loss_plot]'
+    fi
+    run_stage "${variant}_predict" run_cmbnncs "$variant" 'stages=[predict]'
+    run_stage "${variant}_postprocess" run_cmbnncs "$variant" 'stages=[postprocess]'
+    run_stage "${variant}_common_post" run_cmbnncs "$variant" 'stages=[common_post]'
+    run_stage "${variant}_power_spectrum" run_cmbnncs "$variant" 'stages=[power_spectrum]'
+    run_stage "${variant}_bundle" run_cmbnncs "$variant" 'stages=[bundle]'
+    run_stage "${variant}_verify" check_bundles "$variant"
 done
 git rev-parse HEAD > "$state_root/complete"
 echo "=== $(date -Is) cmbNNCS $mode complete ==="

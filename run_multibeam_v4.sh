@@ -74,11 +74,11 @@ test "$(git -C "$cmbml_repo" rev-parse HEAD)" = "$expected_cmbml"
 test -z "$(git -C "$cmbml_repo" status --porcelain)"
 conda run --no-capture-output -n cmb-ml python -c 'import cmbml, sys; info=cmbml.BUILD_INFO; print(info); assert info["head"] == sys.argv[1] and not info["dirty"], "Unexpected CMB-ML build"' "$expected_cmbml"
 args=(campaign="$campaign")
-prep_args=()
+prep_args=(+n_infer_cap=null)
 if [[ "$mode" == smoke ]]; then
     # 12 training maps exercise the actual production batch size of 12.
     args+=(splits.Train.n_sims=12 n_infer_cap=1 splits.Valid.n_sims_cap=12 num_epochs=1)
-    prep_args+=(splits.Train.n_sims=12 n_infer_cap=1 splits.Valid.n_sims_cap=12)
+    prep_args+=(splits.Train.n_sims=12 +n_infer_cap=1 splits.Valid.n_sims_cap=12)
 fi
 run_cmbnncs() {
     conda run --no-capture-output -n cmb-ml-cmbnncs python -u main_cmbnncs_multibeam_v4.py "${args[@]}" "$@"

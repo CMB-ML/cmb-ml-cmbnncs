@@ -1,0 +1,41 @@
+defaults:
+  - config_cmbnncs_ps_analysis
+  - override splits: multibeam
+  - _self_
+
+dataset_name: I_512_2250_planck_best_fit_wide_Basic_CRN_v4
+analysis_beam: NoneBeam
+campaign: multibeam_v4
+run_root: "Runs/${campaign}/${analysis_beam}/cmbNNCS/"
+working_dir: "${run_root}Model/"
+prep_working_dir: "Runs/${campaign}/Initializations/cmbNNCS/"
+stages: [check]
+run_inference_on: [Valid, TestVT, TestFP, TestFW, TestFLeft, TestFRight, TestFLow, TestFHigh]
+model:
+  model_seed: "multibeam_v4_cmbnncs_init_{model_num}"
+  train:
+    batch_size: 12
+    restart_epoch: null
+
+pipeline:
+  make_sims:
+    dir_name: Simulation_${analysis_beam}
+  get_data_stats:
+    dir_name: "${run_root}Simulation_Statistics"
+  data_preprocess:
+    dir_name: "${run_root}Simulation_Preprocessed_${.ordering}_${.dtype}"
+    ordering: PLANAR
+  make_mask:
+    dir_name: "${run_root}Simulation_Mask"
+  common_post_map_real:
+    assets_out:
+      cmb_map:
+        path_template: "{root}/{dataset}/{working}{stage}/{split}/{sim}/cmb_real_post_beam_{beam_name}.fits"
+  bundle_true:
+    assets_out:
+      ps_bundle:
+        path_template: "{root}/{dataset}/{working}{stage}/true_{split}.npy"
+
+hydra:
+  run:
+    dir: Logs/${campaign}/cmbNNCS/${analysis_beam}/${now:%Y-%m-%d-%H-%M-%S-%f}
